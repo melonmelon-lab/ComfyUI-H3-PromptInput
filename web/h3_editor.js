@@ -844,8 +844,13 @@ function preferZhLang(text, pos) {
   if (zhDef || enDef) return zhDef >= enDef;
   const cjk = cjkCount(sample);
   const lat = (sample.match(/[A-Za-z]/g) || []).length;
-  if (cjk > 0) return true;
-  return lat === 0; // empty document: default to Chinese-first (user writes mostly Chinese)
+  // A Chinese word (2+ consecutive Han characters) is a reliable signal even
+  // inside English-heavy H3 syntax like "[Shot 1] 女孩 (S1) ".
+  if (/[\u4e00-\u9fff]{2,}/.test(sample)) return true;
+  // Isolated Chinese characters embedded in English prose (e.g. "a 福 character")
+  // should not flip every bilingual suggestion to Chinese-first.
+  if (cjk === 0) return lat === 0; // empty document: default to Chinese-first
+  return cjk >= 3;
 }
 
 // Turn [{en, zh, desc, label?}] into bilingual candidate rows: the language matching
@@ -2025,8 +2030,13 @@ function pyRound(x) {
 }
 function computeResolution(aspect, megapixels, multiple) {
   const pair = P_RATIO_PAIRS[aspect] || [1, 1];
-  const mp = Math.max(0.01, Number(megapixels) || 1);
-  const mult = Math.max(8, Math.round(Number(multiple) || 32));
+  // Match __init__.py exactly: max(0.01, float(megapixels)), max(8, int(multiple)).
+  // Do not use `|| default` here: a saved workflow may legitimately contain 0,
+  // which Python clamps to 0.01 MP / 8 px rather than replacing with 1 / 32.
+  const mpNum = Number(megapixels);
+  const multNum = Number(multiple);
+  const mp = Math.max(0.01, Number.isFinite(mpNum) ? mpNum : 1);
+  const mult = Math.max(8, Math.trunc(Number.isFinite(multNum) ? multNum : 32));
   const scale = Math.sqrt((mp * 1024 * 1024) / (pair[0] * pair[1]));
   const width = pyRound(pair[0] * scale / mult) * mult;
   const height = pyRound(pair[1] * scale / mult) * mult;
@@ -2189,6 +2199,7 @@ export function createH3Editor(host, options = {}) {
   const pDur = q('[data-role="p-dur"]');
 
   const toastRoot = ensureToastRoot();
+  const toastOwner = 'h3pi-' + Math.random().toString(36).slice(2);
 
   const menu = document.createElement('div');
   menu.className = 'h3pi-ac-menu';
@@ -2217,7 +2228,9 @@ export function createH3Editor(host, options = {}) {
     applying: false,
     compScheduling: 0,
     destroyed: false,
-    armedTimers: new WeakMap(),
+    armedTimers: new Map(),
+    armedBtn: null,
+    toastTimers: new Set(),
     rafId: 0,
     dragDepth: 0,
     savedSel: null,
@@ -2239,6 +2252,7 @@ export function createH3Editor(host, options = {}) {
     if (state.destroyed || !toastRoot) return;
     const el = document.createElement('div');
     el.className = 'toast ' + type;
+    el.dataset.owner = toastOwner;
     const dot = document.createElement('span');
     dot.className = 'toast-dot';
     const span = document.createElement('span');
@@ -2246,11 +2260,18 @@ export function createH3Editor(host, options = {}) {
     el.appendChild(dot);
     el.appendChild(span);
     toastRoot.appendChild(el);
-    requestAnimationFrame(() => el.classList.add('show'));
-    setTimeout(() => {
+    requestAnimationFrame(() => { if (!state.destroyed) el.classList.add('show'); });
+    const t1 = setTimeout(() => {
+      state.toastTimers.delete(t1);
+      if (state.destroyed) return;
       el.classList.remove('show');
-      setTimeout(() => el.remove(), 240);
+      const t2 = setTimeout(() => {
+        state.toastTimers.delete(t2);
+        if (!state.destroyed) el.remove();
+      }, 240);
+      state.toastTimers.add(t2);
     }, ms);
+    state.toastTimers.add(t1);
   }
 
   /* ---------- panels ---------- */
@@ -2346,13 +2367,17 @@ export function createH3Editor(host, options = {}) {
   }
   function numText(name, v) {
     if (typeof v !== 'number' || !Number.isFinite(v)) return String(v == null ? '' : v);
-    if (name === 'duration') return v.toFixed(1);
+    if (name === 'duration') {
+      // External workflows can hold e.g. 8.25; keep extra decimals instead of
+      // rounding the displayed value away from the actual native widget value.
+      return Math.abs(v * 10 - Math.round(v * 10)) < 1e-9 ? v.toFixed(1) : String(v);
+    }
     if (name === 'megapixels') return v.toFixed(2);
     return String(v);
   }
-  function setNumInput(el, value) {
+  function setNumInput(el, value, force) {
     if (!el) return;
-    if (document.activeElement === el) return; // never fight the field being edited
+    if (!force && document.activeElement === el) return; // never fight the field being edited
     if (el.value !== value) el.value = value;
   }
   function syncParams() {
@@ -2396,6 +2421,12 @@ export function createH3Editor(host, options = {}) {
     if (name === 'multiple') n = Math.round(n);
     opts.params.set(name, n);
     syncParams();
+    // syncParams deliberately skips the focused field; after clamping
+    // (e.g. 0.01 -> 0.1) force the display back in sync with the native widget.
+    try {
+      const p = opts.params.get();
+      if (p && p[name] != null) setNumInput(el, numText(name, p[name]), true);
+    } catch (e) {}
   }
   app.addEventListener('change', (e) => {
     const el = e.target && e.target.closest ? e.target.closest('[data-param]') : null;
@@ -3588,22 +3619,22 @@ export function createH3Editor(host, options = {}) {
 
   /* ---------- toast helpers / skeleton buttons ---------- */
   function armOrRun(btn, armedLabel, action) {
+    // Only one two-click-confirm action may be armed at a time, so clicking
+    // two different ✕ / 清空 buttons cannot leave both waiting for confirmation.
+    if (state.armedBtn && state.armedBtn !== btn) disarmButton(state.armedBtn);
     const lbl = btn.querySelector('.btn-label');
     if (btn.dataset.armed === '1') {
-      btn.dataset.armed = '0';
-      btn.classList.remove('armed');
-      clearTimeout(state.armedTimers.get(btn));
-      if (lbl) lbl.textContent = btn.dataset.orig || lbl.textContent;
+      disarmButton(btn);
       action();
       return;
     }
     btn.dataset.armed = '1';
+    state.armedBtn = btn;
     if (lbl) { btn.dataset.orig = lbl.textContent; lbl.textContent = armedLabel; }
     btn.classList.add('armed');
     const timer = setTimeout(() => {
-      btn.dataset.armed = '0';
-      btn.classList.remove('armed');
-      if (lbl && btn.dataset.orig) lbl.textContent = btn.dataset.orig;
+      state.armedTimers.delete(timer);
+      disarmButton(btn);
     }, 3200);
     state.armedTimers.set(btn, timer);
   }
@@ -3639,7 +3670,9 @@ export function createH3Editor(host, options = {}) {
     if (!btn || btn.dataset.armed !== '1') return false;
     btn.dataset.armed = '0';
     btn.classList.remove('armed');
-    clearTimeout(state.armedTimers.get(btn));
+    const t = state.armedTimers.get(btn);
+    if (t) { clearTimeout(t); state.armedTimers.delete(btn); }
+    if (state.armedBtn === btn) state.armedBtn = null;
     const lbl = btn.querySelector('.btn-label');
     if (lbl && btn.dataset.orig) lbl.textContent = btn.dataset.orig;
     return true;
@@ -3748,12 +3781,19 @@ export function createH3Editor(host, options = {}) {
     let ok = false;
     try { await navigator.clipboard.writeText(t); ok = true; } catch (e) { ok = false; }
     if (!ok) {
+      const prevFocus = document.activeElement;
+      const hadEditorSel = prevFocus === editor;
+      const selStart = hadEditorSel ? editor.selectionStart : 0;
+      const selEnd = hadEditorSel ? editor.selectionEnd : 0;
       try {
         editor.focus();
         editor.select();
         ok = document.execCommand('copy');
-        editor.setSelectionRange(editor.value.length, editor.value.length);
       } catch (e) { ok = false; }
+      try {
+        if (hadEditorSel) editor.setSelectionRange(selStart, selEnd);
+        else if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+      } catch (e) {}
     }
     toast(ok ? '已复制全文（' + t.length + ' 字符）' : '复制失败，请手动 Ctrl+C', ok ? 'ok' : 'warn');
   }
@@ -4137,6 +4177,14 @@ export function createH3Editor(host, options = {}) {
   function destroy() {
     if (state.destroyed) return;
     state.destroyed = true;
+    if (state.armedBtn) disarmButton(state.armedBtn);
+    for (const t of state.armedTimers.values()) clearTimeout(t);
+    state.armedTimers.clear();
+    for (const t of state.toastTimers) clearTimeout(t);
+    state.toastTimers.clear();
+    try {
+      for (const el of toastRoot.querySelectorAll('[data-owner="' + toastOwner + '"]')) el.remove();
+    } catch (e) {}
     cancelPredShow();
     cancelAnimationFrame(state.rafId);
     state.rafId = 0;

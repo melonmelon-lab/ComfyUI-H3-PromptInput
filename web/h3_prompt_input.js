@@ -83,6 +83,25 @@ function hideNativeWidget(w) {
   if (w.options && typeof w.options === 'object') w.options.hidden = true;
 }
 
+// Find the nearest scrollable popup/panel under the pointer that can still
+// scroll in the wheel's direction. Popovers (glossary / examples / structure /
+// media) must consume their own scrolling instead of zooming the canvas.
+function findScrollableAncestor(target, host, dy) {
+  let cur = target && target.nodeType === 1 ? target : null;
+  while (cur && cur !== host) {
+    if (dy) {
+      const st = getComputedStyle(cur);
+      if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && cur.scrollHeight > cur.clientHeight + 1) {
+        const atTop = cur.scrollTop <= 0;
+        const atBottom = cur.scrollTop + cur.clientHeight >= cur.scrollHeight - 1;
+        if (!((dy < 0 && atTop) || (dy > 0 && atBottom))) return cur;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
 // Forward a wheel event from the DOM widget to the LiteGraph canvas so the node
 // area still zooms the graph like the rest of the canvas.
 function forwardWheelToCanvas(e) {
@@ -810,12 +829,19 @@ function setupNode(node) {
   host.style.setProperty("--comfy-widget-min-height", `${EDITOR_HEIGHT}px`);
   host.style.setProperty("--comfy-widget-height", `${EDITOR_HEIGHT}px`);
 
-  // Wheel over the node widens to the graph: the textarea keeps scrolling its own
-  // text while it can, everything else (or textarea at its edge) zooms the canvas.
+  // Wheel over the node widens to the graph: the textarea and internal popovers
+  // scroll their own content while they can; at their edges (or anywhere else)
+  // the wheel zooms the canvas.
   host.addEventListener("wheel", (e) => {
     if (state.tornDown) return;
     e.preventDefault();
     e.stopPropagation();
+    const scroller = findScrollableAncestor(e.target, host, e.deltaY);
+    if (scroller) {
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? scroller.clientHeight : 1;
+      scroller.scrollTop += e.deltaY * unit;
+      return;
+    }
     forwardWheelToCanvas(e);
   }, { passive: false });
 
