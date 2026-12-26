@@ -514,12 +514,16 @@ function createMediaController(node) {
     }
   }
 
+  // Safety net for changes that do not fire onConnectionsChange: media file
+  // picked in a LoadImage widget, autogrow input reconciliation, links added by
+  // other extensions, or a downstream node created after us. refreshNow()
+  // short-circuits on an unchanged signature, so this does not re-render DOM.
   function startPolling() {
     if (pollTimer || stopped) return;
     pollTimer = setInterval(() => {
       if (stopped || document.visibilityState === "hidden") return;
       refreshNow(false);
-    }, 700);
+    }, 500);
   }
 
   function stop() {
@@ -539,6 +543,7 @@ function createMediaController(node) {
     hookedNode = true;
     hookNode(node);
   }
+  startPolling();
 
   return {
     _node: node,
