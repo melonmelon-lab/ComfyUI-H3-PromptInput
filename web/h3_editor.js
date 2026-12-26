@@ -208,7 +208,8 @@ const GLOSSARY = [
       { term: '<scenetrans>', insert: '<scenetrans>', desc: '一句台词跨越切镜时在切口两侧标记，并写明 continues seamlessly across the cut / carries over from the previous shot 等' },
       { term: '<cutoff>', insert: '<cutoff>', desc: '台词被片尾截断时标记，并说明音频在片尾被截断' },
       { term: '"…"', insert: '"', desc: '画面里真实可见的文字（招牌 / 标签 / 字幕 / 霓虹灯）用英文双引号包住，原文逐字保留、不翻译，如 A red neon sign reading "营业中"' },
-      { term: 'N/A', insert: 'N/A', desc: '不需要配乐（non_diegetic_music）或全片静音（overall_soundscape）时明确写 N/A，不要留空' }
+      { term: 'N/A', insert: 'N/A', desc: '不需要配乐（non_diegetic_music）或全片静音（overall_soundscape）时明确写 N/A，不要留空' },
+      { term: 'No dialogue', insert: 'No dialogue, no speech, no voiceover; lips stay closed. ', desc: '无对白：写进 integrated_multimodal_description / detailed_description 正文，明确不说话、不唱歌、不旁白、嘴唇闭合；overall_soundscape 只写环境音，全片静音才写 N/A' }
     ]
   },
   {
@@ -376,6 +377,15 @@ function maxTagNumber(text, tagKind) {
   return max;
 }
 function nextTagNumber(text, tagKind) { return maxTagNumber(text, tagKind) + 1; }
+// Allocate the lowest unused <Subject N> from definitions, not from every mention
+// in the body: if the body already mentions <Subject 1>/<Subject 2> but nothing is
+// defined yet, the first definition should still start at <Subject 1>.
+function nextFreeSubjectNumber(text) {
+  const defined = new Set(parseSubjectDefs(text).map(d => d.n));
+  let n = 1;
+  while (defined.has(n)) n++;
+  return n;
+}
 function countTagUsage(text, tagKind, n) {
   return countMatches(text, new RegExp('<' + tagKind + '\\s+' + n + '>', 'gi'));
 }
@@ -524,11 +534,11 @@ function buildTagItems(text, query, media) {
   const match = key => !q || key.startsWith(q);
   const items = [];
   if (match('subject')) {
-    const n = nextTagNumber(text, 'Subject');
+    const n = nextFreeSubjectNumber(text);
     items.push({
       kind: 'tag', key: 'subject', group: '主体标签',
       label: '<Subject ' + n + '>',
-      sub: '可复用的主体：人物 / 动物 / 物体 / 场景 / 动作',
+      sub: '下一个未定义的主体编号（从 1 开始，优先补齐空缺）：人物 / 动物 / 物体 / 场景 / 动作',
       icon: 'tag', insert: '<Subject ' + n + '> ', tagKind: 'Subject'
     });
   }
@@ -1209,9 +1219,7 @@ function getPrediction(text, pos, media, extra) {
       }
     }
     if (lineEmpty) {
-      const defs = parseSubjectDefs(src);
-      let nextN = 1;
-      for (const d of defs) nextN = Math.max(nextN, d.n + 1);
+      const nextN = nextFreeSubjectNumber(src);
       const tag = '<Subject ' + nextN + '>';
       const pairs = [{
         en: tag + ' is ', zh: tag + ' 是 ',
@@ -2774,7 +2782,8 @@ export function createH3Editor(host, options = {}) {
 
   function glossaryInsertText(it) {
     if (!it) return '';
-    if (it.dyn === 'Subject' || it.dyn === 'Picture' || it.dyn === 'Video' || it.dyn === 'Audio') {
+    if (it.dyn === 'Subject') return '<Subject ' + nextFreeSubjectNumber(editor.value) + '> ';
+    if (it.dyn === 'Picture' || it.dyn === 'Video' || it.dyn === 'Audio') {
       return '<' + it.dyn + ' ' + nextTagNumber(editor.value, it.dyn) + '> ';
     }
     if (it.dyn === 'Shot') return '[Shot ' + nextShot(editor.value) + '] ';
