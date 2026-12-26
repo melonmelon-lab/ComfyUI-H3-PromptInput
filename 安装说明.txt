@@ -1,0 +1,24 @@
+ComfyUI-H3-PromptInput 安装说明
+
+1. 解压本压缩包，把里面的 ComfyUI-H3-PromptInput 整个文件夹放进 ComfyUI 的 custom_nodes 目录。
+   放好后路径应类似：
+     <ComfyUI>/custom_nodes/ComfyUI-H3-PromptInput/__init__.py
+     <ComfyUI>/custom_nodes/ComfyUI-H3-PromptInput/web/h3_editor.js
+   常见 custom_nodes 位置：
+     - 秋叶整合包：ComfyUI-aki-v3/ComfyUI/custom_nodes
+     - 官方便携版：ComfyUI_windows_portable/ComfyUI/custom_nodes
+     - 手动安装：<ComfyUI>/custom_nodes
+
+2. 不需要 pip 安装任何依赖，里面没有第三方库。
+
+3. 重启 ComfyUI。
+
+4. 浏览器按 Ctrl+F5 强制刷新。
+
+5. 在画布空白处双击或右键，搜索 "MiniMax H3"，添加「MiniMax H3 提示词输入（带补全）」。
+
+注意：
+- 不要多套一层目录（例如 custom_nodes/ComfyUI-H3-PromptInput/ComfyUI-H3-PromptInput/...），否则不会加载。
+- 之前装过旧版的，先备份或替换旧文件夹再重启；不要覆盖其他插件目录。
+- 装好后可用浏览器打开 http://127.0.0.1:8188/object_info/MiniMaxH3PromptInput 检查，返回 JSON 即代表加载成功。
+- 有报错先看 ComfyUI 控制台或浏览器 F12 控制台里 [H3PromptInput] 开头的日志，按日志自行调整。

@@ -1,0 +1,10 @@
+[project]
+name = "comfyui-h3-prompt-input"
+version = "1.0.0"
+description = "MiniMax H3 prompt input node with local static autocomplete, reference-media cards and a literal structure checklist."
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.comfy]
+PublisherId = "local"
+DisplayName = "H3 Prompt Input"
